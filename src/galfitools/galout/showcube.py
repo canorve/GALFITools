@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from astropy import units as U
 from astropy.io import fits
+from astropy.visualization import AsinhStretch, ImageNormalize
 from matplotlib import colors
 from matplotlib.patches import Ellipse
 import matplotlib.cm as cmx
@@ -30,9 +31,9 @@ def displayCube(
     dpival: int
             dots per inch value
     brightness: float
-                brightness
+                Brightness offset for the galaxy and model. Zero is neutral.
     contrast: float
-            contrast
+            Contrast multiplier for the galaxy and model. One is neutral.
     cmap: str
             name of the matplotlib color map
     scale: float
@@ -113,6 +114,26 @@ def Comp2Ellip(galhead, galcomps, N, lw=1):
     return ellipses
 
 
+def _image_limits(data: np.ndarray, model: np.ndarray) -> tuple[float, float]:
+    """Estimate shared display limits for the galaxy and model panels."""
+    lower = 0.0
+    for image in (model, data):
+        pixels = image[np.isfinite(image)]
+        if not pixels.size:
+            continue
+
+        # Use the model's faint pixels as a reference for the background.
+        # Exclude the brightest tail so that a compact peak cannot set the scale.
+        lower, upper = np.percentile(pixels, (5, 99.9))
+        if lower == upper:
+            # A sparse source may occupy less than the upper 0.1% of the image.
+            lower, upper = pixels.min(), pixels.max()
+        if lower < upper:
+            return lower, upper
+
+    return lower, lower + 1.0
+
+
 class ShowCube:
     def __init__(
         self,
@@ -136,10 +157,8 @@ class ShowCube:
         residual = (hdu[3].data.copy()).astype(float)
         hdu.close()
 
-        flatmodimg = model.flatten()
         flatresimg = residual.flatten()
 
-        flatmodimg.sort()
         flatresimg.sort()
 
         restot = len(flatresimg)
@@ -147,37 +166,19 @@ class ShowCube:
         restop = round(0.9 * restot)
         resbot = round(0.1 * restot)
 
-        # modtot = len(flatmodimg)
-
-        # modtop = round(0.9 * modtot)
-        # modbot = round(0.1 * modtot)
-
-        modimgpatch = flatmodimg  # [modbot:modtop]
         resimgpatch = flatresimg[resbot:restop]
 
         resmin = np.min(resimgpatch)
         resmax = np.max(resimgpatch)
 
-        modmin = np.min(modimgpatch)
-        modmax = np.max(modimgpatch)
+        vmin, vmax = _image_limits(data, model)
+        # The asinh stretch is linear near the background and compresses peaks.
+        image_norm = ImageNormalize(vmin=vmin, vmax=vmax, stretch=AsinhStretch(a=0.01))
 
-        data = data.clip(modmax / 1e4, modmax)
-        model = model.clip(modmax / 1e4)
-
-        modmin = modmax / 1e4
-
-        middle = (modmax - modmin) / 2
-
-        # brightness auto-adjust according to the contrast value
-
-        Autobri = middle * (con - 1) + modmin * (1 - con)
-
-        # user can re-adjust brightness in addition to Autobri
-        newdata = con * (data - middle) + middle + Autobri + bri * (modmax - middle)
-        newmodel = con * (model - middle) + middle + Autobri + bri * (modmax - middle)
-
-        mask = data < 0
-        data[mask] = 1  # avoids problems in log
+        # Anchor contrast at the black level, with brightness relative to the range.
+        brightness_offset = bri * (vmax - vmin) / 2
+        newdata = vmin + con * (data - vmin) + brightness_offset
+        newmodel = vmin + con * (model - vmin) + brightness_offset
 
         fig, (ax1, ax2, ax3) = plt.subplots(figsize=(14, 5), nrows=1, ncols=3)
 
@@ -185,7 +186,7 @@ class ShowCube:
             newdata,
             origin="lower",
             interpolation="nearest",
-            norm=colors.LogNorm(vmin=modmin, vmax=modmax),
+            norm=image_norm,
             cmap=cmap,
         )
 
@@ -224,7 +225,7 @@ class ShowCube:
             newmodel,
             origin="lower",
             interpolation="nearest",
-            norm=colors.LogNorm(vmin=modmin, vmax=modmax),
+            norm=image_norm,
             cmap=cmap,
         )
 
