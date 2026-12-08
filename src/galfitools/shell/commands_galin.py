@@ -1,8 +1,10 @@
 import argparse
 from collections import Counter
 import numpy as np
+from astropy.io.fits.verify import VerifyError
 
 from galfitools.galin.checkGalFile import checkFile
+from galfitools.galin.editHeader import editHeader
 from galfitools.galin.getBoxSizeDs9 import getBoxSizeDs9
 from galfitools.galin.getSersic import getSersic
 from galfitools.galin.getStar import getStar
@@ -581,6 +583,69 @@ def main_imarith(argv=None) -> int:
         args.ImageFile, args.output, args.image2, args.add, args.mul, args.div, args.sub
     )
     print("done")
+    return 0
+
+
+def _parse_header_assignment(assignment):
+    """Read a KEY=VALUE argument as a string, boolean, integer, or float."""
+    keyword, separator, value = assignment.partition("=")
+    keyword = keyword.strip()
+    if not separator or not keyword:
+        raise argparse.ArgumentTypeError("expected KEY=VALUE")
+
+    if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
+        return keyword, value[1:-1]
+    if value.upper() in {"T", "TRUE", "F", "FALSE"}:
+        return keyword, value.upper() in {"T", "TRUE"}
+    try:
+        return keyword, int(value)
+    except ValueError:
+        pass
+    try:
+        return keyword, float(value)
+    except ValueError:
+        return keyword, value
+
+
+def mainEditHeader(argv=None) -> int:
+    """Run the editHeader command."""
+    parser = argparse.ArgumentParser(description="Edit FITS header keywords in place.")
+    parser.add_argument("image", help="FITS file to update")
+    parser.add_argument("--gain", type=float, help="detector gain in electrons per ADU")
+    parser.add_argument("--exptime", type=float, help="exposure time in seconds")
+    parser.add_argument("--ncombine", type=int, help="number of images averaged")
+    parser.add_argument(
+        "--set",
+        dest="assignments",
+        action="append",
+        type=_parse_header_assignment,
+        default=[],
+        metavar="KEY=VALUE",
+        help="set a FITS keyword by name (repeatable)",
+    )
+    parser.add_argument(
+        "--hdu", type=int, default=0, help="zero-based HDU index (default: 0)"
+    )
+    args = parser.parse_args(argv)
+
+    updates = {
+        keyword: value
+        for keyword, value in (
+            ("GAIN", args.gain),
+            ("EXPTIME", args.exptime),
+            ("NCOMBINE", args.ncombine),
+        )
+        if value is not None
+    }
+    updates.update(args.assignments)
+    if not updates:
+        parser.error("provide at least one of --gain, --exptime, --ncombine, or --set")
+    try:
+        editHeader(args.image, updates, args.hdu)
+    except (OSError, ValueError, OverflowError, IndexError, VerifyError) as error:
+        parser.error(str(error))
+
+    print(f"Updated {args.image} (HDU {args.hdu}).")
     return 0
 
 

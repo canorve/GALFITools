@@ -342,6 +342,25 @@ such as Boxes, Ellipses and Polygons
 
  
 
+.. _routine-editHeader:
+**editHeader** adds or updates metadata in a FITS header in place. It edits
+the primary header by default. Use ``--hdu`` with a zero-based index to select
+an extension.
+
+.. code-block:: bash
+
+   editHeader galaxy.fits --gain 2.1 --exptime 300 --ncombine 4
+   editHeader galaxy.fits --hdu 1 --set "OBJECT=NGC 4636" --set CRPIX1=128.5
+   editHeader galaxy.fits --set 'OBS_ID="00123"'
+
+Repeat ``--set KEY=VALUE`` to edit multiple keywords. Values are read as
+integers, floating-point numbers, booleans, or text. To store a numeric
+identifier as text, include literal quotes around the value as in the
+``OBS_ID`` example. ``GAIN`` and ``EXPTIME`` must be positive, and
+``NCOMBINE`` must be a positive integer. FITS layout and checksum keywords,
+such as ``NAXIS1`` and ``CHECKSUM``, are reserved.
+
+
 .. _routine-getSersic:
 **getSersic** Its estimates and prints initial parameters for Sersic components. It
               addtion if proved options for single Sersic, bulge/disk and bulge/bar/disk
