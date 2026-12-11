@@ -45,13 +45,18 @@ def _build_parser_sky_ds9() -> argparse.ArgumentParser:
     p.add_argument(
         "ImageFile", help="the image file where the photometry will be computed"
     )
+    p.add_argument(
+        "--normalized",
+        action="store_true",
+        help="Ignore EXPTIME for calibrated flux or count rates",
+    )
     p.add_argument("RegFile", help="the DS9 region file")
     p.add_argument("-m", "--mask", type=str, help="the mask file")
     p.add_argument(
         "-ol",
         "--outliers",
         action="store_true",
-        help="remove top 80%% and bottom 20%% of pixel values when computing sky",
+        help="remove highest and lowest 20%% per region of pixel values when computing sky",
     )
     p.add_argument(
         "-zp",
@@ -138,17 +143,20 @@ def mainSkyDs9(argv=None) -> int:
     printWelcome()
     parser = _build_parser_sky_ds9()
     args = parser.parse_args(argv)
-    mean, sig, ms, mstd = SkyDs9(
-        args.ImageFile, args.RegFile, args.mask, args.outliers, args.mgzpt, args.scale
+    sky = SkyDs9(
+        args.ImageFile,
+        args.RegFile,
+        args.mask,
+        args.outliers,
+        args.mgzpt,
+        args.scale,
+        details=True,
+        normalized=args.normalized,
     )
-    print(f"sky \n")
-    print(f"  mean  std ")
-    print(f"  {mean:.3f}  {sig:.3f}  \n")
-
-    print(f"surface brightness sky \n")
-    print(f"  mean mag/''^2  std  mag/''^2")
-    print(f"   {ms:.3f}     {mstd:.3f}  \n")
-
+    print(f"Regions: {len(sky.region_means)}")
+    print(f"Sky mean: {sky.mean:.8g}   Pixel std: {sky.pixel_std:.8g}")
+    print(f"Region std: {sky.region_std:.8g}   SEM: {sky.sem:.8g}")
+    print(f"Surface brightness: {sky.mu:.6g} +/- {sky.mu_err:.6g} mag/arcsec^2")
     return 0
 
 

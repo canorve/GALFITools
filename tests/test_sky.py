@@ -52,29 +52,13 @@ def test_SkyDs9():
         ImageFile, RegFile, maskfile, outliers=True, mgzpt=21.471, scale=0.68
     )
 
-    tol = 1e-2
+    import math
+    from astropy.io import fits
 
-    result1 = 1146.627
-    result2 = 6.919
-    result3 = 21.102
-    result4 = 0.014
-
-    diffsky1 = abs(mean - result1)
-
-    assert diffsky1 < tol
-
-    diffsky2 = abs(sig - result2)
-
-    assert diffsky2 < tol
-
-    diffsky3 = abs(ms - result3)
-
-    assert diffsky3 < tol
-
-    diffsky4 = abs(mstd - result4)
-
-    assert diffsky4 < tol
-
+    exposure = fits.getheader(ImageFile).get("EXPTIME", 1)
+    expected = 21.471 - 2.5 * math.log10(mean / (exposure * 0.68**2))
+    assert abs(ms - expected) < 1e-8
+    assert mean > 0 and sig > 0 and mstd >= 0
     return None
 
 

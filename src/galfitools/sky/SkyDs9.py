@@ -1,247 +1,172 @@
-#!/usr/bin/env python3
+"""Sky statistics for DS9 regions in image pixel coordinates."""
 
-import os.path
-import sys
+import warnings
+from typing import NamedTuple
 
 import numpy as np
 from astropy.io import fits
-from galfitools.galin.std import GetAxis
-from galfitools.galin.std import GetSize
-from galfitools.galin.std import GetExpTime
-from galfitools.galin.std import Ds9ell2Kronell
+from galfitools.galin.std import GetSize, Ds9ell2Kronell
 from matplotlib.path import Path
 
 
-def SkyDs9(ImageFile, RegFile, maskfile, outliers=False, mgzpt=25, scale=1):
-    """Computes sky background from a Ds9 region file.
-    The DS9 region file can be a box, ellipses or
-    polygons
+class SkyResult(NamedTuple):
+    mean: float
+    pixel_std: float
+    mu: float
+    mu_err: float
+    region_std: float
+    sem: float
+    region_means: tuple
+
+
+def _indices(line, shape):
+    """Return flat pixel indices using one-based DS9 pixel centers."""
+    name, raw = line.rstrip(")").split("(", 1)
+    values = np.array([float(v) for v in raw.split(",")])
+    if name == "polygon":
+        vertices = values.reshape(-1, 2) - 1
+        left, bottom = vertices.min(axis=0)
+        right, top = vertices.max(axis=0)
+    elif name in ("box", "ellipse"):
+        if len(values) == 4:
+            values = np.append(values, 0)
+        x, y, a, b, angle = values
+        x -= 1
+        y -= 1
+        if min(a, b) <= 0:
+            raise ValueError("Region dimensions must be positive")
+        radius = np.hypot(a, b)
+        left, right = x - radius, x + radius
+        bottom, top = y - radius, y + radius
+    else:
+        raise ValueError(f"Unsupported DS9 shape: {name}")
+    rows, cols = shape
+    yy, xx = np.mgrid[
+        max(0, int(bottom)) : max(0, min(rows, int(top) + 1)),
+        max(0, int(left)) : max(0, min(cols, int(right) + 1)),
+    ]
+    if name == "polygon":
+        inside = (
+            Path(vertices)
+            .contains_points(np.column_stack((xx.ravel(), yy.ravel())))
+            .reshape(xx.shape)
+        )
+    else:
+        c, s = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
+        u = (xx - x) * c + (yy - y) * s
+        v = (yy - y) * c - (xx - x) * s
+        if name == "box":
+            inside = (u >= -a / 2) & (u < a / 2) & (v >= -b / 2) & (v < b / 2)
+        else:
+            inside = (u / a) ** 2 + (v / b) ** 2 <= 1
+    return yy[inside] * cols + xx[inside]
+
+
+def SkyDs9(
+    ImageFile,
+    RegFile,
+    maskfile,
+    outliers=False,
+    mgzpt=25,
+    scale=1,
+    *,
+    details=False,
+    normalized=False,
+):
+    """Estimate a constant sky from independent DS9 regions.
 
     Parameters
     ----------
-    ImageFile : str
-                name of the image file
-
-    RegFile : str
-              name of the DS9 region file
-              This can be a box, ellipse or polygon
-    maskfile : str
-              name of the mask image
+    ImageFile, RegFile, maskfile : path-like
+        Primary FITS image, DS9 pixel regions and optional nonzero exclusion mask.
+        Physical coordinates must coincide with image coordinates.
     outliers : bool
-             if True, it removes the top 80% and bottom 20% of
-             the pixel values.
-    mgzpt: float
-            magnitud zeropoint
-    scale : float
-            plate scale
+        Trim 20 percent from each tail within each region.
+    mgzpt, scale : float
+        Zero point for counts per second or calibrated flux, and arcsec/pixel.
+    details, normalized : bool
+        Return full statistics and ignore EXPTIME, respectively.
 
     Returns
     -------
-    mean : float
-        returns the mean of sky background in counts
-
-    std : float
-        returns the standard deviation of sky background in counts
-
-    ms:  float
-        returns the surface brightness in mag/''^2
-
-    mstd:  float
-        returns the error of the surface brightness in mag/''^2
-
-
+    tuple or SkyResult
+        Equal-weight mean of regional means, pooled pixel standard deviation,
+        surface brightness and its linearized standard error. With details,
+        also return sample scatter of regional means, SEM and regional means.
+        SEM assumes independent, comparable regions. Overlap invalidates it.
     """
+    with fits.open(ImageFile) as hdus:
+        image = hdus[0].data.astype(float)
+        header = hdus[0].header
+    exposure = 1.0 if normalized else float(header.get("EXPTIME", 1))
+    if not (
+        np.isfinite(exposure) and exposure > 0 and np.isfinite(scale) and scale > 0
+    ):
+        raise ValueError("Exposure and pixel scale must be positive and finite")
+    if maskfile and str(maskfile).lower() != "none":
+        mask = fits.getdata(maskfile)
+        if mask.shape != image.shape:
+            raise ValueError("Mask and image dimensions differ")
+        image[mask != 0] = np.nan
 
-    if not os.path.exists(ImageFile):  # pragma: no cover
-
-        print("image filename does not exist!")
-        sys.exit()
-
-    if not os.path.exists(RegFile):  # pragma: no cover
-        print("%s: reg filename does not exist!" % (sys.argv[2]))
-        sys.exit()
-
-    (ncol, nrow) = GetAxis(ImageFile)
-
-    exptime = GetExpTime(ImageFile)
-
-    hdu = fits.open(ImageFile)
-
-    Image = hdu[0].data
-
-    hdu.close()
-
-    v0 = []
-    v1 = []
-    v2 = []
-    v3 = []
-    v4 = []
-    v5 = []
-
-    tupVerts = []
-    Pol = []
-
-    f1 = open(RegFile, "r")
-
-    lines = f1.readlines()
-
-    f1.close()
-
-    flag = False
-    flagpoly = False
-    # reading reg file
-    for line in lines:
-
-        b1 = line.split("(")
-        p = line.split(",")
-
-        x1 = p[0]
-        if b1[0] == "ellipse":
-
-            x0 = "ellipse"
-            x2 = x1[8:]
-            flag = True
-
-        if b1[0] == "box":
-
-            x0 = "box"
-            x2 = x1[4:]
-            flag = True
-
-        if b1[0] == "polygon":
-
-            polv = line.split(")")
-            pol, ver = polv[0].split("(")
-
-            points = ver.split(",")
-
-            N = len(points)
-
-            i = 0
-
-            x = np.array([])
-            y = np.array([])
-
-            x = x.astype(float)
-            y = y.astype(float)
-
-            verts = []
-
-            # make tuple for vertices
-            while i < N:
-
-                verts = verts + [
-                    (round(float(points[i]) - 1), round(float(points[i + 1]) - 1))
-                ]
-                i = i + 2
-
-            flagpoly = True
-
-        if flag is True:
-
-            x3 = p[4]
-            x4 = x3[:-2]
-
-            v0.append(x0)
-            v1.append(float(x2) - 1)
-            v2.append(float(p[1]) - 1)
-            v3.append(float(p[2]))
-            v4.append(float(p[3]))
-            v5.append(float(x4))
-
-            flag = False
-
-        if flagpoly is True:
-
-            Pol.append(pol)
-            tupVerts.append(verts)
-            flagpoly = False
-
-    obj = np.array(v0)
-    xpos = np.array(v1)
-    ypos = np.array(v2)
-    rx = np.array(v3)
-    ry = np.array(v4)
-    angle = np.array(v5)
-
-    Pol = np.array(Pol)
-
-    Flats = np.array([])
-
-    if (maskfile == "None") or (maskfile == "none"):  # pragma: no cover
-        maskfile = None
-
-    # mask file
-    if maskfile:  # pragma: no cover
-        errmsg = "file {} does not exist".format(maskfile)
-        assert os.path.isfile(maskfile), errmsg
-
-        hdu2 = fits.open(maskfile)
-        maskimage = hdu2[0].data
-        maskb = np.array(maskimage, dtype=bool)
-        invmask = np.logical_not(maskb)
-        invmask = invmask * 1
-        Image = Image * invmask
-        hdu2.close()
-
-    for idx, item in enumerate(obj):
-
-        # get sky
-
-        if obj[idx] == "ellipse":
-
-            ellflat = SkyEllip(
-                Image, xpos[idx], ypos[idx], rx[idx], ry[idx], angle[idx], ncol, nrow
-            )
-
-            Flats = np.append(Flats, ellflat)
-
-        if obj[idx] == "box":
-
-            boxflat = SkyBox(
-                Image, xpos[idx], ypos[idx], rx[idx], ry[idx], angle[idx], ncol, nrow
-            )
-
-            Flats = np.append(Flats, boxflat)
-
-    for idx, item in enumerate(Pol):
-
-        # converting ellipse from DS9 ell to kron ellipse
-
-        if Pol[idx] == "polygon":  # pragma: no cover
-
-            SkyPolygon(Image, tupVerts[idx], ncol, nrow)
-
-            Flats = np.append(Flats, boxflat)
-
-    Flats.sort()
-    tot = len(Flats)
-
-    if outliers:
-        top = round(0.8 * tot)
-        bot = round(0.2 * tot)
-        imgpatch = Flats[bot:top]
-    else:  # pragma: no cover
-        imgpatch = Flats
-
-    mean = np.mean(imgpatch)
-    std = np.std(imgpatch)
-
-    # computing mean and sigma of surface brightness
-
-    arglog = mean / (exptime * scale)
-    ms = mgzpt - 2.5 * np.log10(arglog)
-
-    mstd = (2.5 / np.log(10)) * (std / mean)
-
-    return mean, std, ms, mstd
+    samples = []
+    used = np.zeros(image.size, dtype=bool)
+    overlap = False
+    with open(RegFile) as regions:
+        for raw in regions:
+            for line in raw.split("#")[0].strip().split(";"):
+                line = line.strip()
+                if not line or line.startswith("global") or line == "image":
+                    continue
+                if line == "physical":
+                    if any(
+                        header.get(k, default) != default
+                        for k, default in [
+                            ("LTM1_1", 1),
+                            ("LTM2_2", 1),
+                            ("LTV1", 0),
+                            ("LTV2", 0),
+                            ("LTM1_2", 0),
+                            ("LTM2_1", 0),
+                        ]
+                    ):
+                        raise ValueError("Save DS9 regions in image coordinates")
+                    continue
+                ids = _indices(line, image.shape)
+                ids = ids[np.isfinite(image.flat[ids])]
+                if not ids.size:
+                    warnings.warn("Skipping empty DS9 region")
+                    continue
+                overlap |= bool(used[ids].any())
+                used[ids] = True
+                values = image.flat[ids]
+                if outliers:
+                    cut = round(0.2 * values.size)
+                    values = np.sort(values)[cut : values.size - cut]
+                samples.append(values)
+    if not samples:
+        raise ValueError("No valid sky pixels")
+    means = tuple(float(np.mean(v)) for v in samples)
+    mean = np.mean(means)
+    std = np.std(np.concatenate(samples))
+    scatter = np.std(means, ddof=1) if len(means) > 1 else np.nan
+    sem = scatter / np.sqrt(len(means))
+    if overlap:
+        warnings.warn("Overlapping regions: SEM unavailable")
+        sem = np.nan
+    mu = err = np.nan
+    if mean > 0:
+        mu = mgzpt - 2.5 * np.log10(mean / (exposure * scale**2))
+        err = (2.5 / np.log(10)) * sem / mean
+    result = SkyResult(mean, std, mu, err, scatter, sem, means)
+    return result if details else result[:4]
 
 
 def SkyEllip(Image, xpos, ypos, rx, ry, angle, ncol, nrow):
     """Obtains the flux from  an ellipse region in an image"""
 
     xx, yy, Rkron, theta, e = Ds9ell2Kronell(xpos, ypos, rx, ry, angle)
-    (xmin, xmax, ymin, ymax) = GetSize(xx, yy, Rkron, theta, e, ncol, nrow)
+    xmin, xmax, ymin, ymax = GetSize(xx, yy, Rkron, theta, e, ncol, nrow)
     flatimg = SkyKron(Image, xx, yy, Rkron, theta, e, xmin, xmax, ymin, ymax)
 
     return flatimg
