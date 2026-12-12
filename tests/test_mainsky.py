@@ -2,6 +2,7 @@ import pytest
 
 # adjust to your real import path
 import galfitools.shell.commands_sky as cli
+from galfitools.sky.SkyDs9 import SkyResult
 
 
 def test_mainGalfitSky_calls_galfitSky(monkeypatch):
@@ -49,14 +50,34 @@ def test_mainGalfitSky_missing_args(monkeypatch):
 
 
 def test_mainSkyDs9_calls_SkyDs9_and_prints(monkeypatch, capsys):
-    def fake_SkyDs9(ImageFile, RegFile, mask, outliers=False, mgzpt=25.0, scale=1.0):
+    def fake_SkyDs9(
+        ImageFile,
+        RegFile,
+        mask,
+        outliers=False,
+        mgzpt=25.0,
+        scale=1.0,
+        *,
+        details=False,
+        normalized=False,
+    ):
         assert ImageFile == "img.fits"
         assert RegFile == "regions.reg"
         assert mask == "mask.fits"
         assert outliers is True
         assert mgzpt == 25
         assert scale == 1
-        return 12.3456, 0.789, 22, 0.1
+        assert details is True
+        assert normalized is True
+        return SkyResult(
+            mean=12.3456,
+            pixel_std=0.789,
+            mu=22.0,
+            mu_err=0.1,
+            region_std=0.3,
+            sem=0.2,
+            region_means=(12.0, 12.6),
+        )
 
     monkeypatch.setattr(cli, "SkyDs9", fake_SkyDs9)
     monkeypatch.setattr(cli, "printWelcome", lambda: None)
@@ -65,6 +86,7 @@ def test_mainSkyDs9_calls_SkyDs9_and_prints(monkeypatch, capsys):
         [
             "img.fits",
             "regions.reg",
+            "--normalized",
             "--mask",
             "mask.fits",
             "--outliers",
@@ -76,8 +98,10 @@ def test_mainSkyDs9_calls_SkyDs9_and_prints(monkeypatch, capsys):
     )
     assert rc == 0
     out = capsys.readouterr().out
-    assert "12.346" in out
-    assert "0.789" in out
+    assert "Regions: 2" in out
+    assert "Sky mean: 12.3456" in out
+    assert "Pixel std: 0.789" in out
+    assert "SEM: 0.2" in out
 
 
 def test_mainSkyDs9_requires_positionals(monkeypatch):
