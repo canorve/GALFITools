@@ -2159,7 +2159,9 @@ class GetSlope:
         Rcor = GetRadAng(R, q, pa, theta)
 
         X = self.var_X(Rcor, Re, n)
-        Xprim = self.var_Xprim(Rcor, Re, n)
+        # Xprim = self.var_Xprim(Rcor, Re, n)
+        dRcor_dR = GetRadAng(1.0, q, pa, theta)
+        Xprim = self.var_Xprim(Rcor, Re, n) * dRcor_dR
 
         S = self.var_S(Rcor, Ie, Re, n, X)
         Sprim = self.var_Sprim(Rcor, Ie, Re, n, X, Xprim)

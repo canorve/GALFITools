@@ -86,7 +86,7 @@ def test_getBreak2():
 
     rbreak, N, theta = getBreak2(galfitFile, dis, angle, num_comp, plot, ranx)
 
-    result = 42.7
+    result = 42.4
 
     tol = 1e-2
 
@@ -169,7 +169,7 @@ def test_getKappa2():
 
     rkappa, N, theta = getKappa2(galfitFile, dis, angle, num_comp, plot, ranx)
 
-    result = 2.62
+    result = 2.60
     tol = 1e-1
 
     diffrkappa = abs(rkappa - result)
@@ -272,7 +272,7 @@ def test_getSlope():
         galfitFile, dis, slope, angle, num_comp, plot, ranx, plate
     )
 
-    result = 2.62
+    result = 2.516697
     tol = 1e-2
 
     diffrgam = abs(rgampix - result)
@@ -686,7 +686,7 @@ def test_getBarSize():
 
     tol = 1e-2
 
-    diffbar = abs(rbar - 131)
+    diffbar = abs(rbar - 132.05)
     assert diffbar < tol
 
     difftheta = abs(theta - 57.15)
