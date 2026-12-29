@@ -84,7 +84,8 @@ structured into five distinct sections, each
 devoted to a specific facet of GALFIT's application. 
 These sections are delineated as follows: GALFIT Input, 
 GALFIT Output, Multi-Gaussian Expansion (MGE), 
-Simulation of galaxy images, and Sky Computation.
+Simulation of galaxy images, Sky Computation, azimuthal, batch,
+Sextractor and Desi .
 
 
 Before presenting the five sections of the instructional 
@@ -1566,6 +1567,64 @@ the same axis ratio.
 
     options:
       -h, --help     show this help message and exit
+
+
+---------------------
+
+**Azimuthal**
+-------------------
+
+routines used for GALFIT Fourier and bending modes (beta)
+
+
+
+---------------------
+
+**Sextractor**
+-------------------
+
+routines used along Sextractor catalog.
+In order for this routines to properly work
+the output Sextractor catalog must have 
+the following columns::
+
+
+
+  NUMBER
+
+  ALPHA_J2000
+  DELTA_J2000
+
+  XPEAK_IMAGE
+  YPEAK_IMAGE
+
+  MAG_BEST
+
+  KRON_RADIUS
+
+  FLUX_RADIUS
+
+  ISOAREA_IMAGE
+
+  A_IMAGE
+
+  ELLIPTICITY
+
+  THETA_IMAGE
+
+  BACKGROUND
+
+  CLASS_STAR
+
+  FLAGS
+
+
+Details of every column can be found in the Sextractor manual
+
+
+
+
+
 
 
 
